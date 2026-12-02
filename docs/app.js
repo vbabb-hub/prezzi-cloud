@@ -20,7 +20,7 @@ const matrixTerms = [["on-demand", "On-demand"], ["1 anno", "Impegno 1 anno"], [
 const matrixRatios = [2, 4, 8];
 const matrixOn = () => state.category === "compute" && state.mode === "matrix";
 
-const flags = {"aruba cloud": "🇮🇹", "aruba enterprise": "🇮🇹", "polo strategico nazionale": "🇮🇹", "seeweb": "🇮🇹", "enter cloud suite": "🇮🇹",
+const flags = {"aruba cloud": "🇮🇹", "aruba enterprise": "🇮🇹", "wiit": "🇮🇹", "polo strategico nazionale": "🇮🇹", "seeweb": "🇮🇹", "enter cloud suite": "🇮🇹",
                "aws": "🇺🇸", "azure": "🇺🇸", "gcp": "🇺🇸", "digitalocean": "🇺🇸", "vultr": "🇺🇸", "oracle cloud": "🇺🇸", "akamai linode": "🇺🇸",
                "vmware": "🇺🇸", "nutanix": "🇺🇸", "hetzner": "🇩🇪", "stackit": "🇩🇪", "ionos": "🇩🇪", "proxmox ve": "🇦🇹", "ovhcloud": "🇫🇷",
                "scaleway": "🇫🇷", "exoscale": "🇨🇭"};
@@ -43,7 +43,7 @@ function storageTypeOf(sku) {
   if (/s3|object|blob|cloud storage|archive/.test(s)) return "object";
   if (/unified|nas|file/.test(s)) return "file";
   if (/standard performance|st performance|sp encrypted|high density|standard/.test(s)) return "block-std";   // prima delle voci ad alte prestazioni ("Storage Standard Performance")
-  if (/performance|premium|ssd|nvme|\bhp\b/.test(s)) return "block-hp";
+  if (/performance|premium|ssd|nvme|\bhp\b|high iops/.test(s)) return "block-hp";
   if (/block|disk|disco|volume|standard|gp3|balanced/.test(s)) return "block-std";
   return "other";
 }
