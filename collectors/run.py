@@ -1,7 +1,7 @@
 import json, os, pathlib, sys, datetime as dt, traceback
 import yaml
 import aws, ovh, hetzner, gcp, linode, vultr, oracle, aruba, seeweb, stackit, proxmox, digitalocean, exoscale, entersuite
-import aruba_enterprise, psn, azure_cloud as azure_coll
+import aruba_enterprise, psn, wiit, azure_cloud as azure_coll
 from common import Skip, sanitize
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -33,6 +33,7 @@ SOURCES = (
     ("aruba", aruba.collect),
     ("aruba-enterprise", aruba_enterprise.collect),
     ("psn", psn.collect),
+    ("wiit", wiit.collect),
     ("seeweb", seeweb.collect),
     ("stackit", stackit.collect),
     ("digitalocean", digitalocean.collect),
