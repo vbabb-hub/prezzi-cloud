@@ -1,7 +1,7 @@
 # Prezzi cloud: piano di correzione
 
 Si procede un passo alla volta. Ogni passo concluso viene segnato qui e i punti ancora aperti restano in elenco.
-Ultimo aggiornamento: 2026-11-22 (PSN completo dal listino Excel di agosto 2026).
+Ultimo aggiornamento: 2026-11-30 (WIIT aggiunto).
 
 ## Fatto
 - [x] **Passo 1: Aruba e Seeweb allineati ai listini ufficiali.**
@@ -91,6 +91,15 @@ Ultimo aggiornamento: 2026-11-22 (PSN completo dal listino Excel di agosto 2026)
   - Pagina: nuova categoria **Servizi**; riconoscimento storage corretto per i nomi PSN ("Standard Performance", "ST PERFORMANCE" e "HIGH DENSITY" sono standard, "HP PERFORMANCE" e "High Performance" sono ad alte prestazioni). `sw.js` passa a v12.
   - Non incluse: voci senza prezzo ("non appena disponibili"; il numero compare nelle note di `status.json`) e i cataloghi dei servizi dei grandi provider rivenduti dal PSN (Secure Public Cloud Oracle, GCP, Azure, AWS e Public Cloud PSN Managed: oltre 50.000 righe per singola SKU). Si possono aggiungere in parte (per esempio le istanze di calcolo) se servono per confrontare il prezzo PSN con quello diretto.
   - Da controllare: la voce "Object storage" del PSN risulta a 0,51 EUR/GB al mese (6.110 EUR l'anno per 1.000 GB), molto più alta di quella del listino di partenza (0,03): è quello che dice l'Excel, ma conviene verificare cosa include.
+
+- [x] **WIIT aggiunto dal listino OpenStack DE-WEST-01 (agosto 2025).** Il file è un listino fornito dall'utente, non pubblico; non nomina WIIT: l'attribuzione è tua. Come per il PSN: `tools/import_wiit.py` converte l'Excel in `collectors/wiit_listino.json` (`python tools/import_wiit.py FILE.xlsx`), `collectors/wiit.py` lo legge. Quando WIIT manda un listino nuovo basta rilanciare l'importatore.
+  - **129 voci**: 108 di compute (18 flavor in zona standard AZ1-AZ3 e 18 in Stretched Zone SZ1, ciascuno on-demand, Reserved 12 mesi = "Impegno 1 anno" e Reserved 36 mesi = "Impegno 3 anni"), 6 di GPU, 7 di storage, 7 di rete e 1 di Kubernetes. Famiglie: standard s1 (2 GB per vCPU), dedicate d1 (8 GB per vCPU), memory optimized m1 (4 GB per vCPU): compare nella matrice a tutti e tre i rapporti.
+  - Prezzi in EUR al mese su 730 ore, IVA esclusa. **Il disco root delle VM è escluso** (block storage a parte, 0,06 EUR/GB al mese Standard IOPS e 0,12 High IOPS in zona standard). Stretched Zone: SLA 99,7% contro 99,5%, prezzi più alti. Reserved: si prenotano via Sales, rinnovo automatico di 12 o 36 mesi se non si disdice 6 settimane prima.
+  - **Refuso corretto**: nella zona standard `m1.medium` riporta 26 GB di RAM; la famiglia m1 è 4 GB per vCPU (e nella Stretched Zone lo stesso flavor ha 16 GB), quindi uso 16 GB. La correzione è nella nota e tra gli avvisi di `status.json`. Da confermare con WIIT.
+  - **GPU A100 80GB (1 e 2 GPU)**: il listino le segna "Soon" (non ancora disponibili); 6.000 EUR al mese per GPU on-demand = 8,22 EUR/ora, 5,00 a 12 mesi, 2,26 a 36 mesi.
+  - **Banda Internet**: 9 EUR al mese per ogni Mbit/s medio (equivale a circa 27,4 EUR/TB a banda piena); non è un prezzo per TB, quindi non è confrontabile con gli altri.
+  - Non nel listino: i flavor `.d` (disco root da 100 GB) non hanno un prezzo separato; supporto di implementazione a consumo. Non so se `https://www.wiit.cloud/` (usato come fonte) è l'indirizzo giusto per il listino.
+  - Pagina: bandiera italiana per WIIT; "High IOPS" riconosciuto come storage ad alte prestazioni. `sw.js` passa a v13.
 
 ## Da fare, in ordine
 - [ ] **Punti aperti emersi dal passo 3** (da decidere)
