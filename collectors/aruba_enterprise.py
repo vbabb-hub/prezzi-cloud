@@ -6,7 +6,7 @@ Il listino viene aggiornato ogni mese e a ogni versione cambia il numero del doc
 Per questo il collector (1) prova l'ultima versione nota, (2) se non c'è più cerca in avanti la nuova, (3) legge i prezzi dal documento
 per codice servizio (Cep-0002, Stp-0012...). Le tabelle sotto sono il ripiego: valori letti da ARB-11761-1 (valida dal 24/08/2026), usati
 solo per le voci che il documento online non permette di leggere, con un avviso in status.json."""
-import re, time, html as htmllib
+import json, pathlib, re, time, html as htmllib
 import requests
 from common import vm, sanitize
 
@@ -61,7 +61,7 @@ ACN = {"cs": "IA-418 QC1", "vps": "IA-4350 QC1", "vdc": "IA-7024 QC1", "vmw": "I
 
 # ---- lettura del listino online ------------------------------------------------------------------------------------------------------
 _TOK = r"(?:NA|-\s*€|\d{1,3}(?:\.\d{3})*,\d+\s*€)"
-_ROW = re.compile(rf"\b(?:Ora|Mese)\s+({_TOK})\s+({_TOK})\s+({_TOK})\s+({_TOK})")
+_ROW = re.compile(rf"\b(Ora|Mese)\s+({_TOK})\s+({_TOK})\s+({_TOK})\s+({_TOK})")
 _CODE = re.compile(r"\b([A-Z][a-z]{2}-\d{4})\b")
 
 
@@ -84,8 +84,133 @@ def parse_listino(raw):
         seg = text[pos: spots[i + 1][0] if i + 1 < len(spots) else len(text)]
         found = _ROW.findall(seg)
         if found and code not in rows:
-            rows[code] = [_num(t) for t in found[-1]]
+            rows[code] = [_num(t) for t in found[-1][1:]]
     return ver, valid, rows
+
+
+def parse_listino_full(raw):
+    """Come parse_listino ma con descrizione, unità (Ora/Mese) e qualifica ACN di ogni codice: serve a tools/import_aruba_enterprise.py."""
+    text = re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", raw)))
+    m = re.search(r"v\.\s*(ARB-+\d+-\d+)\s+Valido dal\s+([0-9/]+)", text)
+    ver, valid = (m.group(1).replace("--", "-"), m.group(2)) if m else (None, None)
+    spots = []
+    for x in _CODE.finditer(text):
+        if x.group(1) not in [c for _, c in spots]:
+            spots.append((x.start(), x.group(1)))
+    rows = {}
+    for i, (pos, code) in enumerate(spots):
+        seg = text[pos + len(code): spots[i + 1][0] if i + 1 < len(spots) else len(text)]
+        ms = list(_ROW.finditer(seg))
+        if not ms:
+            continue
+        mm = ms[-1]
+        acn = re.search(r"([A-Z]{2}-\d{3,4})\s+(QC\d|AI\d)", seg[mm.end():])
+        rows[code] = {"d": seg[:mm.start()].strip(" -|"), "u": mm.group(1), "p": [_num(g) for g in mm.groups()[1:]],
+                      "a": f"{acn.group(1)} {acn.group(2)}" if acn else None}
+    return ver, valid, rows
+
+
+# ---- voci oltre le tabelle curate: struttura dal file di riferimento (collectors/aruba_enterprise_listino.json), prezzi dal documento online se leggibile
+SNAPSHOT = pathlib.Path(__file__).with_name("aruba_enterprise_listino.json")
+CURATED = ({c[0] for c in CLOUD_SERVER} | {c[0] for c in VPS} | {c[0] for c in VDC} | {c[0] for c in K8S} | {c[0] for c in DBAAS}
+           | {c[0] for c in GPU_SERVERS} | {c[0] for c in BLOCK}
+           | {"Cev-0001", "Cev-0002", "Cnt-0012", "Stp-0001", "Stp-0010", "Stp-0011", "Stv-0001", "Stv-0002", "Nwc-0007", "Nwc-0008", "Nwc-0011", "Cep-0022", "Cep-0025"})
+
+
+def acn_for(code, desc):
+    """Qualifica ACN, solo per i gruppi di cui è nota; altrimenti None (la nota rimanda al listino)."""
+    d, p = desc.lower(), code[:3]
+    if p == "Cep" and "plesk" not in d:
+        return "IA-418 QC1"
+    return {"Vps": "IA-4350 QC1", "Cpt": "IA-7024 QC1", "Cnt": "PA-4039 QC1", "Dtb": "PA-2828 QC1", "Srv": "IN-6469 AI1"}.get(p)
+
+
+def classify(code, desc):
+    p, d = code[:3], desc.lower()
+    lic = any(x in d for x in ("windows", "mssql", "ms sql", "remote desktop"))
+    if p == "Vps":
+        return "rete" if "ipv4" in d else "compute"
+    if p in ("Cep", "Cev"):
+        if "plesk" in d or "ftp" in d:
+            return "servizi"
+        return "licenza" if lic else "compute"
+    if p == "Cpt":
+        return "compute"
+    if p == "Vpc":
+        if d.startswith("rete dedicata") or "ip pubblico" in d or "ip dual" in d:
+            return "rete"
+        if lic and "backup" not in d:
+            return "licenza"
+        return "servizi" if any(x in d for x in ("backup", "draas", "vrops", "fortigate", "load balancer")) else "compute"
+    if p == "Stp":
+        return "storage"
+    if p in ("Sbk", "Bck"):
+        return "servizi"
+    if p == "Cnt":
+        return "k8s"
+    if p == "Dtb":
+        return "dbaas"
+    if p in ("Nwc", "Nwv", "Nwm"):
+        return "rete"
+    if p == "Srv":
+        if "indirizz" in d or d.startswith("banda"):
+            return "rete"
+        if lic or "nessun sistema" in d or d.startswith("linux") or "hypervisor" in d:
+            return "licenza"
+        return "servizi" if any(x in d for x in ("plesk", "ai framework", "location")) else "compute"
+    if p == "Prv":
+        if "licenza" in d or "windows" in d:
+            return "licenza"
+        if "rete pubblica" in d or "connettivit" in d:
+            return "rete"
+        return "servizi" if any(x in d for x in ("cloud director", "vpn", "veeam")) else "compute"
+    return "servizi"
+
+
+def unit_for(desc):
+    d = desc.lower()
+    if "1ghz" in d or "1 ghz" in d:
+        return "EUR/mese per GHz"
+    if re.search(r"spazio disco 1gb", d):
+        return "EUR/GB/mese"
+    if re.search(r"1gb ram|ram gb|1 gb", d) and "pacchetto" not in d:
+        return "EUR/mese per GB"
+    if re.search(r"\b10 ?gb\b", d) and ("disco" in d or "incrementali" in d):
+        return "EUR/mese per 10 GB"
+    return "EUR/mese"
+
+
+def _generic(snap_rows, P, ver, valid, src):
+    out = []
+    for code, r in snap_rows.items():
+        if code in CURATED or not r.get("p"):
+            continue
+        desc = re.sub(r"\s*\|\s*", " - ", r["d"]).strip()
+        kind, unit = classify(code, desc), unit_for(desc)
+        acn = r.get("a") or acn_for(code, desc)
+        sla = {"Vps": "SLA 99,80%", "Cep": "SLA 99,95%", "Cpt": "SLA 99,95%", "Cnt": "SLA 99,95%", "Dtb": "SLA 99,95%"}.get(code[:3])
+        note = "; ".join(x for x in (f"Listino Enterprise {ver} dal {valid}", f"qualifica ACN {acn}" if acn else "qualifica ACN: vedi listino", f"codice {code}", sla) if x)
+        sku = desc
+        mc = re.search(r"CS (\w+) .*?- (Linux|Windows)\s*$", desc)
+        if code[:3] == "Cpt" and mc:
+            sku = f"Virtual Data Center CS {mc.group(1)} {mc.group(2)}"
+        vc = re.search(r"vCPUs\s+(\d+),\s*Ram\s+(\d+)\s*GB", desc)
+        vals = [P.get(code, i, r["p"][i]) if r["p"][i] is not None else None for i in range(4)]
+        for term, val in (("On-demand", vals[1]), ("Impegno 1 anno", vals[2]), ("Impegno 3 anni", vals[3])):
+            if val is None:
+                continue
+            if vc and kind == "compute":
+                hourly = vals[0] if (term == "On-demand" and vals[0]) else val / 730
+                out.append(vm(PROVIDER, REGION, sku, int(vc.group(1)), float(vc.group(2)), hourly, monthly=val, source=src, term=term, note=note))
+            else:
+                out.append(dict(provider=PROVIDER, region=REGION, kind=kind, sku=sku, unit=unit, price=round(val, 4 if val < 1 else 2), term=term, source=src, note=note))
+    seen = {}
+    for rec in out:                                   # nomi unici
+        k = (rec["kind"], rec["sku"], rec["term"])
+        seen[k] = seen.get(k, 0) + 1
+        if seen[k] > 1:
+            rec["sku"] += f" ({re.search(r'codice (\S+)', rec['note']).group(1)})"
+    return out
 
 
 KNOWN = [11761, 11740, 11707]     # versioni già viste online (dalla più recente)
@@ -100,7 +225,11 @@ def _probe(n, s=1):
         r = requests.get(BASE.format(n, s), headers=HEADERS, timeout=40)
     except requests.RequestException as e:
         return None, "", f"rete: {type(e).__name__}"
-    return r.status_code, r.text, f"HTTP {r.status_code}, server {r.headers.get('server', '?')}, {len(r.text)} caratteri"
+    title = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.I | re.S)
+    t = re.sub(r"\s+", " ", title.group(1)).strip()[:60] if title else "nessuno"
+    hist = f", {len(r.history)} reindirizzamenti verso {r.url[:80]}" if r.history else ""
+    return r.status_code, r.text, (f"HTTP {r.status_code}, server {r.headers.get('server', '?')}, tipo {r.headers.get('content-type', '?').split(';')[0]}, "
+                                   f"{len(r.text)} caratteri, titolo pagina: {t}{hist}")
 
 
 def _fetch_listino():
@@ -158,7 +287,13 @@ def collect():
         ver, valid = ver or STATIC_VERSION, valid or STATIC_VALID
     except Exception as e:
         err = sanitize(str(e))[:230]
-    P = _Prices(rows)
+    snap = {}
+    if SNAPSHOT.exists():
+        snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    if err and snap.get("version"):                                  # documento online non leggibile: la versione di riferimento è quella del file
+        ver, valid = snap["version"], snap.get("valid") or STATIC_VALID
+    snap_rows = snap.get("rows", {})
+    P = _Prices(rows or {c: r["p"] for c, r in snap_rows.items() if r.get("p")})
     src = url or BASE.format(LAST_KNOWN, 1)
 
     def n(extra, acn):
@@ -208,11 +343,15 @@ def collect():
     out.append(rec("rete", "VPN Tunnel (max 10 route)", "EUR/mese", P.get("Nwc-0007", 1, 48.00), "net"))
     out.append(rec("licenza", "Windows Server per vCPU (Cloud Server PRO)", "EUR/vCPU/mese", P.get("Cep-0022", 1, 13.01), "cs", "importo soggetto a variazione (art. 18.1)"))
     out.append(rec("licenza", "Remote Desktop Services 5 SAL (min. 5)", "EUR/mese", P.get("Cep-0025", 1, 65.49), "cs", "importo soggetto a variazione (art. 18.1)"))
+    out += _generic(snap_rows, P, ver, valid, src)
     if err:
-        WARNINGS.append(f"listino online non letto ({err}); uso la tabella {STATIC_VERSION} del {STATIC_VALID}")
+        WARNINGS.append(f"listino online non letto ({err}); uso la tabella e il file di riferimento {ver} del {valid}")
     else:
         if ver != STATIC_VERSION:
-            WARNINGS.append(f"letta la versione {ver} dal {valid} (la tabella di ripiego è {STATIC_VERSION}): aggiornare LAST_KNOWN")
+            WARNINGS.append(f"letta la versione {ver} dal {valid} (le tabelle di ripiego sono {STATIC_VERSION}): aggiornare LAST_KNOWN e il file di riferimento")
+        new = [c for c in rows if c not in snap_rows and c not in CURATED] if snap_rows else []
+        if new:
+            WARNINGS.append(f"{len(new)} codici nel listino online non presenti nel file di riferimento (non inclusi): {', '.join(new[:5])}")
         if P.fallback:
             WARNINGS.append(f"{len(P.fallback)} voci non leggibili dal documento, usata la tabella locale: {', '.join(P.fallback[:6])}")
     return out
