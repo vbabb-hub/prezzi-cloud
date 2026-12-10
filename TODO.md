@@ -1,7 +1,7 @@
 # Prezzi cloud: piano di correzione
 
 Si procede un passo alla volta. Ogni passo concluso viene segnato qui e i punti ancora aperti restano in elenco.
-Ultimo aggiornamento: 2026-11-30 (WIIT aggiunto).
+Ultimo aggiornamento: 2026-12-07 (Aruba Enterprise completo).
 
 ## Fatto
 - [x] **Passo 1: Aruba e Seeweb allineati ai listini ufficiali.**
@@ -101,6 +101,13 @@ Ultimo aggiornamento: 2026-11-30 (WIIT aggiunto).
   - Non nel listino: i flavor `.d` (disco root da 100 GB) non hanno un prezzo separato; supporto di implementazione a consumo. Non so se `https://www.wiit.cloud/` (usato come fonte) è l'indirizzo giusto per il listino.
   - Pagina: bandiera italiana per WIIT; "High IOPS" riconosciuto come storage ad alte prestazioni. `sw.js` passa a v13.
 
+- [x] **Aruba Enterprise completo (passo 3C bis).** Il provider passa da 113 a **489 voci** (compute 199, rete 105, servizi 80, licenze 37, database 25, storage 17, Kubernetes 14, GPU 12; 330 on-demand, 86 a 1 anno, 73 a 3 anni).
+  - Aggiunte tutte le voci prima escluse, trascritte dal listino ARB-11761-1 in `collectors/aruba_enterprise_listino.json` (237 codici servizio): Windows e serie "I" dei Virtual Data Center, VPC 2.0 (CPU per GHz, RAM, dischi, Business Continuity, DRaaS, Fortigate, licenze), pacchetti Object Storage da 8 a 256 TB, backup Commvault (50 GB-500 TB e pay-as-you-go) e Veeam Backup 365 (shared e dedicated), backup etcd e DBaaS, interconnessione ibrida e VSwitch, server dedicati senza GPU con tutti gli add-on (RAM, dischi, schede di rete, IP, banda, sistemi operativi, licenze e Plesk), apparati di rete (pfSense, Fortigate, switch Dell, Switch as a Service), Private Cloud VMware HPC e KMS.
+  - Le voci con impegno (server dedicati, rete, VMware HPC) hanno anche "Impegno 1 anno" e "Impegno 3 anni". I Virtual Data Center hanno vCPU e RAM, quindi compaiono anche nella matrice. Nuove unità: per GHz, per GB, per 10 GB.
+  - Come funziona: il collector prova a leggere il listino online; se non riesce usa il file di riferimento. Se il sito risponde, i prezzi online hanno la precedenza (con controllo di plausibilità) e gli avvisi in `status.json` segnalano versione nuova, codici sconosciuti e voci non leggibili.
+  - Nuovo `tools/import_aruba_enterprise.py`: legge la pagina del listino salvata dal browser e rigenera il file di riferimento con tutte le righe (descrizione, unità, prezzi e qualifica ACN).
+  - **Da sapere**: la qualifica ACN delle voci nuove è indicata solo dove la conoscevo (Cloud Server, VPS, Virtual Data Center, Kubernetes, DBaaS, server dedicati); per il resto la nota rimanda al listino. Gli SLA sono riportati solo per Cloud Server, VPS, Virtual Data Center, Kubernetes e DBaaS. Non incluse le righe che il listino ripete con codici diversi per lo stesso servizio (Commvault compare come Bck-0022…0041 e come Sbk-0401…0420, i pacchetti Object Storage anche come Sbk-0001…0009): ho tenuto Sbk per Commvault e Stp per l'Object Storage, e ho saltato le righe Nwv, Cev e Nwc che duplicano rete, IP e licenze già presenti.
+
 ## Da fare, in ordine
 - [ ] **Punti aperti emersi dal passo 3** (da decidere)
   - Exoscale: verificare istanze e block storage su una fonte ufficiale; GPU (7 modelli), sconto con impegno a 12 mesi, Kubernetes, database.
@@ -108,10 +115,7 @@ Ultimo aggiornamento: 2026-11-30 (WIIT aggiunto).
   - Proxmox: verificare Standard e Premium sul sito ufficiale (valori usati 550 e 1.100 da fonti secondarie; il vecchio collector aveva 1.020 e 2.040).
   - VMware: nessun listino pubblico Broadcom, i valori restano indicativi. Nutanix: nessun prezzo.
   - IONOS: server con core dedicati e Savings Plan, object storage, traffico. Scaleway: storage e traffico. Hetzner: object storage.
-- [ ] **Aperti emersi dai log**
-  - Aruba Enterprise: se anche il prossimo run segnala che il sito non fornisce il documento ai server di GitHub, i prezzi restano quelli della tabella ARB-11761-1 e vanno riletti a mano ogni mese (o caricando il nuovo PDF del listino). L'avviso in `status.json` dice se è un blocco, un errore di rete o un cambio di formato.
-- [ ] **Passo 3C bis: completamenti Aruba Enterprise** (da decidere)
-  - Aruba Enterprise: non incluse le voci Windows del Virtual Data Center, VPC 2.0 e Private Cloud VMware HPC, server dedicati senza GPU, backup (Commvault, Veeam), sicurezza (KMS), Plesk.
+- [ ] **Aperto: Aruba Enterprise, il sito risponde 404 ai server di GitHub.** L'ultimo avviso diceva HTTP 404 anche sulle versioni precedenti, con una pagina di 32.255 caratteri: quindi non è un documento sparito (le versioni 11740-1 e 11761-1 si leggono da fuori GitHub) ma una pagina di errore servita ai server di GitHub, forse un blocco per area geografica o per indirizzo. Il collector ora riporta nell'avviso anche il titolo della pagina, il tipo e gli eventuali reindirizzamenti. Nel frattempo i prezzi vengono dal file di riferimento `collectors/aruba_enterprise_listino.json` (ARB-11761-1, 24/08/2026) e **vanno aggiornati a mano ogni mese** con `tools/import_aruba_enterprise.py` (salvare la pagina del listino dal browser e lanciare lo strumento). Alternativa: far leggere il listino a un servizio in Europa (per esempio un job su Cloud Run in europe-west1) e farlo scrivere nel repo.
 - [x] **Passo 7: chiavi GCP e Hetzner.** Fatte: dal log `gcp` legge 44 voci e `hetzner` 17. Restano due pulizie:
   - [ ] **Eliminare `manual/hetzner.yml`**: ora Hetzner arriva dall'API e le voci manuali sono doppioni.
   - [ ] Controllare se OVHcloud mostra le GPU dal catalogo: in tal caso eliminare `manual/gpuaas.yml` (fonti terze, doppioni).
