@@ -10,8 +10,9 @@ import json, pathlib, re, time, html as htmllib
 import requests
 from common import vm, sanitize
 
-LAST_KNOWN = 11761                 # numero dell'ultima versione vista (ARB-11761-1)
-STATIC_VERSION, STATIC_VALID = "ARB-11761-1", "24/08/2026"
+LAST_KNOWN = 11861                 # numero dell'ultima versione vista (ARB-11861-1)
+STATIC_VERSION, STATIC_VALID = "ARB-11861-1", "02/12/2026"
+LANDING = "https://enterprise.aruba.it/listino-prezzi"   # pagina con l'elenco dei listini: indica il numero della versione corrente
 BASE = "https://enterprise.aruba.it/documents/tc-files/it/arb-{}-{}_cloud_listino.aspx"
 PROVIDER, REGION = "Aruba Enterprise", "IT"
 SEARCH_AHEAD = 120                 # quanti numeri provare in avanti se l'ultima versione nota non esiste più
@@ -135,7 +136,7 @@ def classify(code, desc):
             return "servizi"
         return "licenza" if lic else "compute"
     if p == "Cpt":
-        return "compute"
+        return "storage" if "repository immagini" in d else "compute"
     if p == "Vpc":
         if d.startswith("rete dedicata") or "ip pubblico" in d or "ip dual" in d:
             return "rete"
@@ -157,7 +158,7 @@ def classify(code, desc):
             return "rete"
         if lic or "nessun sistema" in d or d.startswith("linux") or "hypervisor" in d:
             return "licenza"
-        return "servizi" if any(x in d for x in ("plesk", "ai framework", "location")) else "compute"
+        return "servizi" if any(x in d for x in ("plesk", "ai framework", "location", "arcangelo", "beelzebub", "caronte")) else "compute"
     if p == "Prv":
         if "licenza" in d or "windows" in d:
             return "licenza"
@@ -175,20 +176,52 @@ def unit_for(desc):
         return "EUR/GB/mese"
     if re.search(r"1gb ram|ram gb|1 gb", d) and "pacchetto" not in d:
         return "EUR/mese per GB"
+    if re.search(r"\b100 ?gb\b", d) and "pacchetto" not in d and "commvault" not in d:
+        return "EUR/mese per 100 GB"
     if re.search(r"\b10 ?gb\b", d) and ("disco" in d or "incrementali" in d):
         return "EUR/mese per 10 GB"
     return "EUR/mese"
 
 
+DUPLICATES = ({f"Sbk-{i:04d}" for i in range(1, 10)} | {f"Bck-{i:04d}" for i in range(22, 42)} | {f"Cev-{i:04d}" for i in range(4, 17)}
+              | {"Nwv-0005", "Nwv-0006", "Nwv-0007", "Nwc-0013"})   # righe che il listino ripete con altri codici per lo stesso servizio
+
+
+def sla_for(code, desc):
+    """SLA dalla tabella "SLA di Servizio" del listino ARB-11861-1 (annuale)."""
+    p, d = code[:3], desc.lower()
+    if any(x in d for x in ("windows", "ms sql", "mssql", "remote desktop", "fortigate", "ip dual", "vrops", "rete dedicata", "plesk", "licenz")):
+        return None
+    if p == "Vps":
+        return "SLA 99,80%"
+    if p in ("Cep", "Cev", "Cpt", "Srv", "Nwm", "Prv", "Dtb", "Stv"):
+        return "SLA 99,95%"
+    if p == "Vpc":
+        if "draas" in d:
+            return "SLA 99,80%" if "vcav" in d else None
+        return "SLA 99,98%" if "business continuity" in d else "SLA 99,80%" if "backup" in d else "SLA 99,95%"
+    if p == "Stp":
+        return "SLA 99,98%" if "regional" in d else "SLA 99,95%"
+    if p in ("Sbk", "Bck"):
+        return "SLA 99,95%" if "object storage" in d else "SLA 99,80%"
+    if p == "Cnt":
+        return "SLA 99,98% (con HA)" if "master node ha" in d else "SLA 99,95% (senza HA)"
+    if code == "Nwv-0004":
+        return "SLA 99,80% con link singolo, 99,95% con doppio link LACP"
+    if p == "Nwv":
+        return "SLA 99,95%"
+    return None
+
+
 def _generic(snap_rows, P, ver, valid, src):
     out = []
     for code, r in snap_rows.items():
-        if code in CURATED or not r.get("p"):
+        if code in CURATED or code in DUPLICATES or not r.get("p"):
             continue
         desc = re.sub(r"\s*\|\s*", " - ", r["d"]).strip()
         kind, unit = classify(code, desc), unit_for(desc)
         acn = r.get("a") or acn_for(code, desc)
-        sla = {"Vps": "SLA 99,80%", "Cep": "SLA 99,95%", "Cpt": "SLA 99,95%", "Cnt": "SLA 99,95%", "Dtb": "SLA 99,95%"}.get(code[:3])
+        sla = sla_for(code, desc)
         note = "; ".join(x for x in (f"Listino Enterprise {ver} dal {valid}", f"qualifica ACN {acn}" if acn else "qualifica ACN: vedi listino", f"codice {code}", sla) if x)
         sku = desc
         mc = re.search(r"CS (\w+) .*?- (Linux|Windows)\s*$", desc)
@@ -199,9 +232,11 @@ def _generic(snap_rows, P, ver, valid, src):
         for term, val in (("On-demand", vals[1]), ("Impegno 1 anno", vals[2]), ("Impegno 3 anni", vals[3])):
             if val is None:
                 continue
-            if vc and kind == "compute":
+            if vc and kind in ("compute", "dbaas", "k8s"):
                 hourly = vals[0] if (term == "On-demand" and vals[0]) else val / 730
-                out.append(vm(PROVIDER, REGION, sku, int(vc.group(1)), float(vc.group(2)), hourly, monthly=val, source=src, term=term, note=note))
+                rec = vm(PROVIDER, REGION, sku, int(vc.group(1)), float(vc.group(2)), hourly, monthly=val, source=src, term=term, note=note)
+                rec["kind"] = kind
+                out.append(rec)
             else:
                 out.append(dict(provider=PROVIDER, region=REGION, kind=kind, sku=sku, unit=unit, price=round(val, 4 if val < 1 else 2), term=term, source=src, note=note))
     seen = {}
@@ -213,16 +248,16 @@ def _generic(snap_rows, P, ver, valid, src):
     return out
 
 
-KNOWN = [11761, 11740, 11707]     # versioni già viste online (dalla più recente)
+KNOWN = [11861, 11761, 11740, 11707]     # versioni già viste online (dalla più recente)
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "it-IT,it;q=0.9,en;q=0.8",
            "Referer": "https://enterprise.aruba.it/"}
 
 
-def _probe(n, s=1):
-    """Una richiesta al documento: (codice HTTP, testo, diagnosi). Un 404 o un 403 non sono eccezioni: servono a capire cosa risponde il sito."""
+def _probe_url(url):
+    """Una richiesta: (codice HTTP, testo, diagnosi). Un 404 o un 403 non sono eccezioni: servono a capire cosa risponde il sito."""
     try:
-        r = requests.get(BASE.format(n, s), headers=HEADERS, timeout=40)
+        r = requests.get(url, headers=HEADERS, timeout=40)
     except requests.RequestException as e:
         return None, "", f"rete: {type(e).__name__}"
     title = re.search(r"<title[^>]*>(.*?)</title>", r.text, re.I | re.S)
@@ -232,37 +267,36 @@ def _probe(n, s=1):
                                    f"{len(r.text)} caratteri, titolo pagina: {t}{hist}")
 
 
+def _probe(n, s=1):
+    return _probe_url(BASE.format(n, s))
+
+
 def _fetch_listino():
-    """Legge la versione corrente del listino. Restituisce (url, versione, valido dal, righe) o solleva RuntimeError con la diagnosi."""
-    status, raw, diag = _probe(KNOWN[0])
-    if status == 200:
-        ver, valid, rows = parse_listino(raw)
-        if rows:
-            return BASE.format(KNOWN[0], 1), ver, valid, rows
-        inizio = re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", raw)))[:90]
-        raise RuntimeError(f"documento ricevuto ({diag}) ma tabella dei prezzi non riconosciuta; inizio testo: {inizio}")
-    # la versione più recente non risponde: il sito è raggiungibile? (provo le versioni precedenti, già viste online)
-    older = None
-    for n in KNOWN[1:]:
-        st, rw, dg = _probe(n)
-        if st == 200:
-            ver, valid, rows = parse_listino(rw)
+    """Legge la versione corrente del listino. Prima chiede alla pagina dei listini quali versioni esistono, poi prova quelle già note.
+    Restituisce (url, versione, valido dal, righe) o solleva RuntimeError con la diagnosi."""
+    cand, notes = [], []
+    st, raw, ldiag = _probe_url(LANDING)
+    if st == 200:
+        found = sorted({(int(a), int(b)) for a, b in re.findall(r"arb-(\d+)-(\d+)[-_]cloud[-_]listino", raw, re.I)}, reverse=True)
+        cand += found[:3]
+        if not found:
+            notes.append("pagina dei listini letta ma nessun documento riconosciuto")
+    else:
+        notes.append(f"pagina dei listini: {ldiag}")
+    cand += [(n, 1) for n in KNOWN if (n, 1) not in cand]
+    first_diag = None
+    for n, s in cand:
+        status, raw, diag = _probe(n, s)
+        first_diag = first_diag or diag
+        if status == 200:
+            ver, valid, rows = parse_listino(raw)
             if rows:
-                older = (BASE.format(n, 1), ver, valid, rows)
-                break
-    if older is None:
-        if "rete:" in diag:
-            raise RuntimeError(f"sito non raggiungibile ({diag})")
-        raise RuntimeError(f"il sito non fornisce il documento ai server di GitHub ({diag}; anche le versioni precedenti non rispondono): probabile blocco, verifica a mano")
-    for n in range(KNOWN[0] + 1, KNOWN[0] + SEARCH_AHEAD + 1):      # c'è una versione più recente di quella nota?
-        for s in (1, 2):
-            st, rw, dg = _probe(n, s)
-            if st == 200:
-                ver, valid, rows = parse_listino(rw)
-                if rows:
-                    return BASE.format(n, s), ver, valid, rows
-        time.sleep(0.05)
-    return older
+                return BASE.format(n, s), ver, valid, rows
+            inizio = re.sub(r"\s+", " ", htmllib.unescape(re.sub(r"<[^>]+>", " ", raw)))[:90]
+            raise RuntimeError(f"documento ricevuto ({diag}) ma tabella dei prezzi non riconosciuta; inizio testo: {inizio}")
+    if first_diag and "rete:" in first_diag:
+        raise RuntimeError(f"sito non raggiungibile ({first_diag})")
+    raise RuntimeError(f"il sito non fornisce il documento ai server di GitHub ({first_diag}; {'; '.join(notes) or 'anche le versioni precedenti non rispondono'}): probabile blocco, usa tools/import_aruba_enterprise.py")
 
 
 class _Prices:
@@ -286,7 +320,7 @@ def collect():
         url, ver, valid, rows = _fetch_listino()
         ver, valid = ver or STATIC_VERSION, valid or STATIC_VALID
     except Exception as e:
-        err = sanitize(str(e))[:230]
+        err = sanitize(str(e))[:340]
     snap = {}
     if SNAPSHOT.exists():
         snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
@@ -295,6 +329,9 @@ def collect():
     snap_rows = snap.get("rows", {})
     P = _Prices(rows or {c: r["p"] for c, r in snap_rows.items() if r.get("p")})
     src = url or BASE.format(LAST_KNOWN, 1)
+    present = set(rows) if rows else set(snap_rows)
+    full = len(present) >= 300                                       # listino completo: i codici che mancano sono usciti di catalogo
+    keep = lambda c: not full or c in present
 
     def n(extra, acn):
         return f"Listino Enterprise {ver} dal {valid}; qualifica ACN {ACN[acn]}; {extra}"
@@ -304,28 +341,45 @@ def collect():
 
     out = []
     for c, code, v, ram, nvme, h, m, m1 in CLOUD_SERVER:
+        if not keep(c):
+            continue
         note = f"{nvme} GB NVMe, traffico illimitato, 1 Gb/s; SLA 99,95%"
+        fl = re.search(r"CS ([A-Z]{2}\.\d+-\d+)", snap_rows.get(c, {}).get("d", ""))
+        if fl:
+            note += f"; nome nel listino: CS {fl.group(1)}"
         hh, mm, yy = P.get(c, 0, h), P.get(c, 1, m), P.get(c, 2, m1)
         out.append(vm(PROVIDER, REGION, f"Cloud Server PRO {code}", v, ram, hh, monthly=mm, source=src, term="On-demand", note=n(note, "cs")))
         out.append(vm(PROVIDER, REGION, f"Cloud Server PRO {code}", v, ram, yy / 730, monthly=yy, source=src, term="Impegno 1 anno", note=n(note + "; 3 anni non previsto", "cs")))
     for c, code, os_, v, ram, disk, tb, m in VPS:
+        if not keep(c):
+            continue
         mm = P.get(c, 1, m)
         out.append(vm(PROVIDER, REGION, f"Cloud VPS {code} {os_}", v, ram, mm / 730, monthly=mm, source=src, term="On-demand",
                       note=n(f"{disk}, {tb} TB/mese di traffico, fatturazione a mese intero; SLA 99,80%", "vps")))
     for c, code, v, ram, h, m in VDC:
+        if not keep(c):
+            continue
         out.append(vm(PROVIDER, REGION, f"Virtual Data Center CS {code} Linux", v, ram, P.get(c, 0, h), monthly=P.get(c, 1, m), source=src, term="On-demand", note=n("senza storage; SLA 99,95%", "vdc")))
     out.append(rec("compute", "VMware Cloud Server: 1 vCPU", "EUR/mese per vCPU", P.get("Cev-0001", 1, 21.64), "vmw", f"1 anno {P.get('Cev-0001', 2, 19.48):.2f}"))
     out.append(rec("compute", "VMware Cloud Server: 1 GB RAM", "EUR/mese per GB", P.get("Cev-0002", 1, 2.63), "vmw", f"1 anno {P.get('Cev-0002', 2, 2.37):.2f}"))
     for c, name, v, ram, h, m in K8S:
+        if not keep(c):
+            continue
         out.append(vm(PROVIDER, REGION, f"Managed Kubernetes {name}", v, ram, P.get(c, 0, h), monthly=P.get(c, 1, m), source=src, term="On-demand", note=n("nodo worker; SLA 99,95% (HA 99,98%)", "k8s")) | dict(kind="k8s"))
     out.append(rec("k8s", "Managed Kubernetes Master Node HA", "EUR/mese", P.get("Cnt-0012", 1, 57.69), "k8s", "SLA 99,98%"))
     for c, eng, code, v, ram, h, m in DBAAS:
+        if not keep(c):
+            continue
         out.append(vm(PROVIDER, REGION, f"DBaaS {eng} {code}", v, ram, P.get(c, 0, h), monthly=P.get(c, 1, m), source=src, term="On-demand", note=n("istanza gestita; SLA 99,95%", "db")) | dict(kind="dbaas"))
     for c, code, gpu, cfg, m, m1, m3 in GPU_SERVERS:
+        if not keep(c):
+            continue
         for term, idx, st in (("On-demand", 1, m), ("Impegno 1 anno", 2, m1), ("Impegno 3 anni", 3, m3)):
             mm = P.get(c, idx, st)
             out.append(rec("gpu", f"{gpu} ({code})", "EUR/ora", round(mm / 730, 4), "srv", f"server dedicato {code} con 1 GPU ({cfg}); canone {mm:.2f} EUR/mese su 730 h", term))
     for c, sku, m in BLOCK:
+        if not keep(c):
+            continue
         mm = P.get(c, 1, m)
         out.append(rec("storage", sku, "EUR/GB/mese", round(mm / 100, 4), "blk", f"{mm:.2f} EUR/mese ogni 100 GB; SLA 99,95% (Regional 99,98%)"))
     obj = P.get("Stp-0010", 1, 0.28)
