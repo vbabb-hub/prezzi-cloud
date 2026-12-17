@@ -1,7 +1,7 @@
 # Prezzi cloud: piano di correzione
 
 Si procede un passo alla volta. Ogni passo concluso viene segnato qui e i punti ancora aperti restano in elenco.
-Ultimo aggiornamento: 2026-12-07 (Aruba Enterprise aggiornato al listino ARB-11861-1 del 02/12/2026).
+Ultimo aggiornamento: 2026-12-17 (colocation: Seeweb, Hetzner, Aruba).
 
 ## Fatto
 - [x] **Passo 1: Aruba e Seeweb allineati ai listini ufficiali.**
@@ -119,6 +119,14 @@ Ultimo aggiornamento: 2026-12-07 (Aruba Enterprise aggiornato al listino ARB-118
   - [ ] **Eliminare `manual/hetzner.yml`**: ora Hetzner arriva dall'API e le voci manuali sono doppioni.
   - [ ] Controllare se OVHcloud mostra le GPU dal catalogo: in tal caso eliminare `manual/gpuaas.yml` (fonti terze, doppioni).
   - Resta valido: se una chiave finisce per errore in un file o in un commit, va eliminata e rifatta; `Verifica chiavi` si può rilanciare quando serve.
+
+- [x] **Colocation oltre al PSN: Seeweb, Hetzner e Aruba (26 voci).** Nuovo `collectors/colocation.py` (sorgente `colocation` in `run.py`), con listini pubblici letti a dicembre 2026, IVA esclusa.
+  - **Seeweb** (12 voci, pagina ufficiale con controllo online dei prezzi): rack 42U 148,50 EUR/mese con contratto di 12 mesi e setup 240 EUR; 2U in rack condiviso 30,60 (Frosinone) e 53,60 (Milano); 2U con energia 100 W circa 35 EUR; remote hands 63,50 EUR in orario d'ufficio e 103,00 fuori; interconnessione cloud da 1, 10 e 100 Gbps (49, 291 e 583 EUR/mese).
+  - **Hetzner** (10 voci, matrice ufficiale): 1/3 Rack da 100,00 EUR/mese, Rack Basic 167,23, Rack Advanced da 251,26, setup 199,00, 167,23 e 499,00; energia a consumo 0,33 EUR/kWh in Germania e 0,22 in Finlandia. **Hetzner dichiara di non poter offrire per ora nuovo spazio colocation**: lo dice la nota di ogni voce.
+  - **Aruba Cloud** (4 voci, **fonte secondaria**): Colocation Standard 59,00 EUR/mese, unità rack aggiuntiva 7,50, potenza aggiuntiva 33,90 EUR ogni 100 W. I dati vengono da un aggregatore (whtop.com, ottobre 2025 e gennaio 2026), non dalla pagina ufficiale di Aruba: da verificare.
+  - **Confronto sull'energia**: voci derivate in EUR/kW al mese (730 ore a carico continuo): Seeweb circa 350, Aruba 339, Hetzner 240,90 (Germania) e 160,60 (Finlandia). Sono segnate "derivata" nella nota.
+  - Il PSN resta in `psn.py` con 11 voci di housing e colocation.
+  - **Da sapere**: per Seeweb l'importo dell'energia nel configuratore (768 EUR/mese) non dice a quanti watt si riferisce (1.500 o 2.000 W): con 2.000 W sarebbe 0,384 EUR/W, con 1.500 W 0,512; varia ogni trimestre. Chiedere a Seeweb o guardare il configuratore. Non trovati listini pubblici per Equinix, Digital Realty, Data4, TIM, Retelit e altri operatori italiani (solo su richiesta); Server.it ha un configuratore online non leggibile da qui.
 
 ## Voci rimosse al passo 1 (non verificabili: restano qui per traccia)
 **Aruba** (valori che erano nel collector):
