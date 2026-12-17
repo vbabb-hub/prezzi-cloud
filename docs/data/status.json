@@ -70,6 +70,11 @@
   "date": "2026-12-17",
   "note": "m1.medium (AZ): RAM 26 GB corretta a 16 GB"
  },
+ "colocation": {
+  "ok": true,
+  "count": 26,
+  "date": "2026-12-17"
+ },
  "seeweb": {
   "ok": true,
   "count": 30,
